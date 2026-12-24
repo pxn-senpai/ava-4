@@ -18,23 +18,41 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
+// flags holds the command-line options.
+type flags struct {
+	config      string
+	verbose     bool
+	showVersion bool
+}
+
+// parseFlags parses args (without the program name) into flags.
+func parseFlags(args []string) (flags, error) {
+	var f flags
+	fs := flag.NewFlagSet("tsopen-server", flag.ContinueOnError)
+	fs.StringVar(&f.config, "config", "config.toml", "path to config file")
+	fs.BoolVar(&f.verbose, "v", false, "debug logging")
+	fs.BoolVar(&f.showVersion, "version", false, "print version and exit")
+	err := fs.Parse(args)
+	return f, err
+}
+
 func main() {
-	cfgPath := flag.String("config", "config.toml", "path to config file")
-	verbose := flag.Bool("v", false, "debug logging")
-	showVersion := flag.Bool("version", false, "print version and exit")
-	flag.Parse()
-	if *showVersion {
+	f, err := parseFlags(os.Args[1:])
+	if err != nil {
+		os.Exit(2)
+	}
+	if f.showVersion {
 		fmt.Println("tsopen-server", version)
 		return
 	}
 
 	lvl := slog.LevelInfo
-	if *verbose {
+	if f.verbose {
 		lvl = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
 
-	cfg, err := server.LoadConfig(*cfgPath)
+	cfg, err := server.LoadConfig(f.config)
 	if err != nil {
 		log.Error("config", "err", err)
 		os.Exit(1)

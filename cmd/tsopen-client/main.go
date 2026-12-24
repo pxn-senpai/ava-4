@@ -26,67 +26,96 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
+// options holds the command-line flags.
+type options struct {
+	url, name, pass       string
+	channel               int
+	chPass, codec         string
+	inWAV, outWAV, outDir string
+	secs                  float64
+	uiAddr, uiCert, uiKey string
+	ident, media          string
+	verbose, showVer      bool
+}
+
+// parseFlags parses args (without the program name) into options.
+func parseFlags(args []string) (options, error) {
+	var o options
+	fs := flag.NewFlagSet("tsopen-client", flag.ContinueOnError)
+	fs.StringVar(&o.url, "url", "ws://localhost:9987/ws", "server WebSocket URL")
+	fs.StringVar(&o.name, "name", "guest", "display name")
+	fs.StringVar(&o.pass, "password", "", "server password")
+	fs.IntVar(&o.channel, "channel", 0, "channel id (0 = first)")
+	fs.StringVar(&o.chPass, "channel-password", "", "channel password")
+	fs.StringVar(&o.codec, "codec", "adpcm", "adpcm | pcm16 | opus")
+	fs.StringVar(&o.inWAV, "in", "", "WAV to transmit (mono 48 kHz)")
+	fs.StringVar(&o.outWAV, "out", "", "WAV to write received audio to")
+	fs.StringVar(&o.outDir, "out-dir", "", "directory for per-speaker WAV recordings")
+	fs.Float64Var(&o.secs, "seconds", 5, "how long to run")
+	fs.StringVar(&o.uiAddr, "ui", "", "serve the UI backend on this address instead")
+	fs.StringVar(&o.uiCert, "ui-cert", "", "TLS certificate for the UI backend")
+	fs.StringVar(&o.uiKey, "ui-key", "", "TLS key for the UI backend")
+	fs.StringVar(&o.ident, "identity", "identity.key", "identity key file")
+	fs.StringVar(&o.media, "media", "", "local UDP bind for media, e.g. :0")
+	fs.BoolVar(&o.verbose, "v", false, "debug logging")
+	fs.BoolVar(&o.showVer, "version", false, "print version and exit")
+	return o, fs.Parse(args)
+}
+
+// uiTLS loads the UI backend certificate. It returns nil when no certificate
+// pair was given; a cert without a key (or vice versa) is also ignored.
+func uiTLS(certFile, keyFile string) (*tls.Config, error) {
+	if certFile == "" || keyFile == "" {
+		return nil, nil
+	}
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+	}, nil
+}
+
 func main() {
-	var (
-		url     = flag.String("url", "ws://localhost:9987/ws", "server WebSocket URL")
-		name    = flag.String("name", "guest", "display name")
-		pass    = flag.String("password", "", "server password")
-		channel = flag.Int("channel", 0, "channel id (0 = first)")
-		chPass  = flag.String("channel-password", "", "channel password")
-		codec   = flag.String("codec", "adpcm", "adpcm | pcm16 | opus")
-		inWAV   = flag.String("in", "", "WAV to transmit (mono 48 kHz)")
-		outWAV  = flag.String("out", "", "WAV to write received audio to")
-		outDir  = flag.String("out-dir", "", "directory for per-speaker WAV recordings")
-		secs    = flag.Float64("seconds", 5, "how long to run")
-		uiAddr  = flag.String("ui", "", "serve the UI backend on this address instead")
-		uiCert  = flag.String("ui-cert", "", "TLS certificate for the UI backend")
-		uiKey   = flag.String("ui-key", "", "TLS key for the UI backend")
-		ident   = flag.String("identity", "identity.key", "identity key file")
-		media   = flag.String("media", "", "local UDP bind for media, e.g. :0")
-		verbose = flag.Bool("v", false, "debug logging")
-		showVer = flag.Bool("version", false, "print version and exit")
-	)
-	flag.Parse()
-	if *showVer {
+	o, err := parseFlags(os.Args[1:])
+	if err != nil {
+		os.Exit(2)
+	}
+	if o.showVer {
 		fmt.Println("tsopen-client", version)
 		return
 	}
 
 	lvl := slog.LevelInfo
-	if *verbose {
+	if o.verbose {
 		lvl = slog.LevelDebug
 	}
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: lvl}))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	id, err := client.LoadOrCreateIdentity(*ident)
+	id, err := client.LoadOrCreateIdentity(o.ident)
 	if err != nil {
 		log.Error("identity", "err", err)
 		os.Exit(1)
 	}
 
-	if *uiAddr != "" {
+	if o.uiAddr != "" {
 		// The UI backend loads its own identities; point it at the same file
 		// the flag named so sessions act as -identity instead of identity.key.
-		os.Setenv("TSOPEN_IDENTITY", *ident)
+		os.Setenv("TSOPEN_IDENTITY", o.ident)
 		mgr := client.NewManager(ctx, log)
 		defer mgr.Close()
 		bridge := client.NewWebBridge(mgr, log)
-		var tlsCfg *tls.Config
-		if *uiCert != "" && *uiKey != "" {
-			cert, err := tls.LoadX509KeyPair(*uiCert, *uiKey)
-			if err != nil {
-				log.Error("ui tls", "err", err)
-				os.Exit(1)
-			}
-			tlsCfg = &tls.Config{
-				Certificates: []tls.Certificate{cert},
-				MinVersion:   tls.VersionTLS12,
-			}
+		tlsCfg, err := uiTLS(o.uiCert, o.uiKey)
+		if err != nil {
+			log.Error("ui tls", "err", err)
+			os.Exit(1)
 		}
-		log.Info("ui backend", "addr", *uiAddr, "api", "/api/state", "events", "/api/events")
-		if err := bridge.Serve(*uiAddr, tlsCfg); err != nil && ctx.Err() == nil {
+		log.Info("ui backend", "addr", o.uiAddr, "api", "/api/state", "events", "/api/events")
+		if err := bridge.Serve(o.uiAddr, tlsCfg); err != nil && ctx.Err() == nil {
 			log.Error("ui", "err", err)
 			os.Exit(1)
 		}
@@ -94,15 +123,15 @@ func main() {
 	}
 
 	sink := &client.WAVSink{}
-	if *outDir != "" {
+	if o.outDir != "" {
 		sink.SplitPerPeer()
 	}
 	opts := client.Options{
-		URL: *url, Name: *name, Password: *pass, Channel: *channel, ChPass: *chPass,
-		Codec: *codec, Identity: id, Sink: sink, MediaAddr: *media, Log: log,
+		URL: o.url, Name: o.name, Password: o.pass, Channel: o.channel, ChPass: o.chPass,
+		Codec: o.codec, Identity: id, Sink: sink, MediaAddr: o.media, Log: log,
 	}
-	if *inWAV != "" {
-		src, err := client.OpenWAV(*inWAV)
+	if o.inWAV != "" {
+		src, err := client.OpenWAV(o.inWAV)
 		if err != nil {
 			log.Error("input", "err", err)
 			os.Exit(1)
@@ -138,7 +167,7 @@ func main() {
 		}
 	}()
 
-	if *outDir != "" {
+	if o.outDir != "" {
 		go func() {
 			t := time.NewTicker(2 * time.Second)
 			defer t.Stop()
@@ -160,17 +189,17 @@ func main() {
 
 	select {
 	case <-ctx.Done():
-	case <-time.After(time.Duration(*secs * float64(time.Second))):
+	case <-time.After(time.Duration(o.secs * float64(time.Second))):
 	}
 	recv, lost := s.Stats()
 	log.Info("stats", "frames", recv, "lost", lost)
-	if *outWAV != "" {
-		if err := sink.Write(*outWAV); err != nil {
+	if o.outWAV != "" {
+		if err := sink.Write(o.outWAV); err != nil {
 			log.Error("output", "err", err)
 		}
 	}
-	if *outDir != "" {
-		files, err := sink.WriteDir(*outDir)
+	if o.outDir != "" {
+		files, err := sink.WriteDir(o.outDir)
 		if err != nil {
 			log.Error("output-dir", "err", err)
 		}

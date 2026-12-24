@@ -60,13 +60,13 @@ func NewWebBridge(mgr *Manager, log *slog.Logger) *WebBridge {
 	if _, err := rand.Read(raw); err != nil {
 		panic("client: cannot generate UI token: " + err.Error())
 	}
-	return &WebBridge{mgr: mgr, log: log, token: hex.EncodeToString(raw), subs: map[chan []byte]struct{}{}, last: map[string]frameImage{}}
+	return &WebBridge{mgr: mgr, log: log, token: hex.EncodeToString(raw), subs: map[chan []byte]struct{}{}, mics: map[string]*micSource{}, last: map[string]frameImage{}}
 }
 
 func (b *WebBridge) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/state", b.guard(http.MethodGet, b.state))
-	mux.HandleFunc("/api/session", b.guard(http.MethodPost, b.newSession))
+	mux.HandleFunc("/api/session", b.guard("", b.sessionRoute))
 	mux.HandleFunc("/api/speak", b.guard(http.MethodPost, b.speak))
 	mux.HandleFunc("/api/mute", b.guard(http.MethodPost, b.mute))
 	mux.HandleFunc("/api/mod", b.guard(http.MethodPost, b.mod))
@@ -201,6 +201,40 @@ func (b *WebBridge) newSession(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	writeJSON(w, s.View())
+}
+
+// sessionRoute dispatches /api/session by method: POST joins, DELETE leaves.
+func (b *WebBridge) sessionRoute(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodPost:
+		b.newSession(w, r)
+	case http.MethodDelete:
+		b.closeSession(w, r)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
+}
+
+// closeSession (DELETE /api/session?url=) disconnects and forgets a session,
+// dropping its capture source and last video frame.
+func (b *WebBridge) closeSession(w http.ResponseWriter, r *http.Request) {
+	url := r.URL.Query().Get("url")
+	if url == "" {
+		http.Error(w, "url required", http.StatusBadRequest)
+		return
+	}
+	if b.mgr.Get(url) == nil {
+		http.Error(w, "no such session", http.StatusNotFound)
+		return
+	}
+	b.mgr.Remove(url) // closes the session
+	b.mm.Lock()
+	delete(b.mics, url)
+	b.mm.Unlock()
+	b.fm.Lock()
+	delete(b.last, url)
+	b.fm.Unlock()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (b *WebBridge) speak(w http.ResponseWriter, r *http.Request) {

@@ -1,12 +1,16 @@
 package client
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 )
 
 func TestGuardRequiresTokenAndMethod(t *testing.T) {
@@ -112,5 +116,61 @@ func TestWebSinkPublishesAudio(t *testing.T) {
 	pcm, err := pcmFromBase64(msg.PCM)
 	if err != nil || len(pcm) != 2 || pcm[0] != 1 || pcm[1] != -1 {
 		t.Fatalf("pcm round trip failed: %v %v", pcm, err)
+	}
+}
+
+// TestEventsWebSocketDeliversAudio is the end-to-end check for the browser
+// audio path: a real WebSocket client subscribes to /api/events and must
+// receive a playback message published through webSink.
+func TestEventsWebSocketDeliversAudio(t *testing.T) {
+	b := NewWebBridge(nil, nil)
+	srv := httptest.NewServer(b.Handler())
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/api/events?token=" + b.token
+	conn, _, err := websocket.Dial(ctx, wsURL, nil)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer conn.CloseNow()
+
+	// The handler subscribes only after the upgrade completes, so publish as
+	// soon as the subscriber shows up.
+	go func() {
+		for {
+			b.mu.Lock()
+			n := len(b.subs)
+			b.mu.Unlock()
+			if n > 0 {
+				webSink{b: b, url: "wss://demo"}.Play([]int16{7, -7})
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
+
+	for {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		var msg struct{ Type, URL, PCM string }
+		if err := json.Unmarshal(data, &msg); err != nil {
+			t.Fatalf("unmarshal %q: %v", data, err)
+		}
+		if msg.Type != "audio" {
+			continue // state ticks
+		}
+		if msg.URL != "wss://demo" {
+			t.Fatalf("audio for %q, want wss://demo", msg.URL)
+		}
+		pcm, err := pcmFromBase64(msg.PCM)
+		if err != nil || len(pcm) != 2 || pcm[0] != 7 || pcm[1] != -7 {
+			t.Fatalf("pcm round trip failed: %v %v", pcm, err)
+		}
+		return
 	}
 }

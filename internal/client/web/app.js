@@ -62,11 +62,13 @@ $("theme").addEventListener("click", () =>
 // Per-process token injected by the Go bridge; every API call must present it.
 const API_TOKEN = document.querySelector('meta[name="tsopen-token"]')?.content || "";
 
-async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : {
-    method: "POST",
-    headers: { "content-type": "application/json", "X-TSOPEN-Token": API_TOKEN },
-    body: JSON.stringify(body),
+async function api(path, body, method = body === undefined ? "GET" : "POST") {
+  const r = await fetch(path, {
+    method,
+    headers: body === undefined
+      ? { "X-TSOPEN-Token": API_TOKEN }
+      : { "content-type": "application/json", "X-TSOPEN-Token": API_TOKEN },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
   return r.status === 204 ? null : r.json();
@@ -420,8 +422,6 @@ $("roles-open").addEventListener("click", () => {
 // ---- render --------------------------------------------------------------
 function render() {
   const s = state.sessions.find((x) => x.url === state.current) || state.sessions[0];
-  if (!s) return;
-  state.current = s.url;
 
   const list = $("server-list");
   list.replaceChildren(...state.sessions.map((x) => {
@@ -431,8 +431,32 @@ function render() {
     li.setAttribute("role", "option");
     li.setAttribute("aria-selected", String(x.url === state.current));
     li.addEventListener("click", () => { state.current = x.url; render(); });
+    const leave = document.createElement("button");
+    leave.type = "button";
+    leave.className = "ghost";
+    leave.textContent = "⏻";
+    leave.title = "Disconnect";
+    leave.setAttribute("aria-label", `Disconnect ${x.url}`);
+    leave.addEventListener("click", (e) => {
+      e.stopPropagation();
+      api(`/api/session?url=${encodeURIComponent(x.url)}`, undefined, "DELETE")
+        .then(() => { if (state.current === x.url) state.current = null; })
+        .catch((err) => { $("status").textContent = err.message; });
+    });
+    li.append(" ", leave);
     return li;
   }));
+
+  if (!s) {
+    state.current = null;
+    $("channel-list").replaceChildren();
+    $("member-list").replaceChildren();
+    $("stage").hidden = true;
+    $("stats").textContent = "";
+    $("status").textContent = "no session";
+    return;
+  }
+  state.current = s.url;
 
   const ch = $("channel-list");
   ch.replaceChildren(...(s.channels || []).map((c) => {
