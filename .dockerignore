@@ -1,0 +1,5 @@
+.git
+bin
+*.key
+config.toml
+*.wav

@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tsopen</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body data-theme="dark">
+<header>
+  <h1>tsopen</h1>
+  <span id="status" role="status" aria-live="polite">disconnected</span>
+  <button id="theme" type="button" aria-label="Toggle light and dark theme">◐</button>
+</header>
+
+<main id="layout">
+  <section id="servers" aria-labelledby="h-servers">
+    <h2 id="h-servers">Servers</h2>
+    <ul id="server-list" tabindex="0" role="listbox" aria-label="Connected servers"></ul>
+    <form id="connect">
+      <label>URL <input name="url" value="ws://localhost:9987/ws" required></label>
+      <label>Name <input name="name" value="guest" required></label>
+      <label>Password <input name="password" type="password" autocomplete="off"></label>
+      <label>Identity <input name="identity" placeholder="identity.key" autocomplete="off"></label>
+      <button type="submit">Connect</button>
+    </form>
+  </section>
+
+  <div class="splitter" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize channels"></div>
+
+  <section id="channels" aria-labelledby="h-channels">
+    <div class="pane-head">
+      <h2 id="h-channels">Channels</h2>
+      <button id="chan-add" type="button" class="ghost" title="Create channel" aria-label="Create channel">+</button>
+    </div>
+    <ul id="channel-list" tabindex="0" role="listbox" aria-label="Channels"></ul>
+  </section>
+
+  <div class="splitter" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize members"></div>
+
+  <section id="members" aria-labelledby="h-members">
+    <div class="pane-head">
+      <h2 id="h-members">Members</h2>
+      <button id="roles-open" type="button" class="ghost" title="Roles" aria-label="Manage roles">👤</button>
+    </div>
+    <ul id="member-list" aria-label="Members"></ul>
+    <img id="stage" alt="" hidden>
+    <p id="stats"></p>
+  </section>
+
+  <section id="chat" aria-labelledby="h-chat">
+    <h2 id="h-chat">Chat</h2>
+    <ol id="chat-log" aria-live="polite"></ol>
+    <form id="send">
+      <label class="sr-only" for="chat-text">Message</label>
+      <input id="chat-text" name="text" autocomplete="off">
+      <button type="submit">Send</button>
+    </form>
+  </section>
+</main>
+
+<dialog id="roles" aria-labelledby="h-roles">
+  <form method="dialog">
+    <h2 id="h-roles">Roles</h2>
+    <p id="roles-status" role="status"></p>
+    <table>
+      <thead>
+        <tr><th scope="col">Identity</th><th scope="col">Name</th><th scope="col">Role</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
+      </thead>
+      <tbody id="role-rows"></tbody>
+    </table>
+    <h3>Grant a role</h3>
+    <label>Identity or session ID <input id="grant-who" autocomplete="off" required></label>
+    <label>Role <select id="grant-role"></select></label>
+    <menu>
+      <button type="button" id="grant-apply">Grant</button>
+      <button value="close">Close</button>
+    </menu>
+  </form>
+</dialog>
+
+<aside id="audio-settings" aria-labelledby="h-audio">
+  <h2 id="h-audio">Audio</h2>
+  <label>Input <select id="input"></select></label>
+  <label>Output <select id="output"></select></label>
+  <label><input type="checkbox" id="ptt" checked> Push to talk</label>
+  <label>PTT key <input id="hotkey" value="Space" size="8"></label>
+  <label><input type="checkbox" id="mute"> Mute</label>
+  <button id="share" type="button" aria-pressed="false">Share screen</button>
+  <button id="mic-test" type="button">Test mic</button>
+  <meter id="level" min="0" max="1" value="0" aria-label="Microphone level"></meter>
+</aside>
+
+<script src="/app.js" type="module"></script>
+</body>
+</html>

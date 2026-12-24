@@ -1,0 +1,21 @@
+[Unit]
+Description=tsopen voice server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=tsopen
+Group=tsopen
+StateDirectory=tsopen
+ExecStart=/usr/local/bin/tsopen-server -config /etc/tsopen/config.toml
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/tsopen
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,110 @@
+/* Theme tokens: every colour comes from these variables, so swapping the
+   palette means overriding one block - nothing else in the file. */
+:root {
+  --bg: #0f1115;
+  --panel: #171a21;
+  --panel-2: #1f232c;
+  --text: #e6e9ef;
+  --muted: #9aa4b2;
+  --accent: #4f9dff;
+  --accent-text: #06121f;
+  --talk: #3ddc84;
+  --danger: #ff6b6b;
+  --border: #2a2f3a;
+  --radius: 8px;
+  --gap: 8px;
+}
+body[data-theme="light"] {
+  --bg: #f6f7f9;
+  --panel: #ffffff;
+  --panel-2: #eef1f5;
+  --text: #16181d;
+  --muted: #5b6472;
+  --accent: #1b6fd6;
+  --accent-text: #ffffff;
+  --talk: #12855a;
+  --danger: #b3261e;
+  --border: #d5dae2;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  gap: var(--gap);
+  padding: var(--gap);
+}
+
+/* Visible focus for keyboard users everywhere. */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+header { display: flex; align-items: center; gap: var(--gap); }
+header h1 { font-size: 16px; margin: 0; }
+#status { color: var(--muted); margin-inline-end: auto; }
+#theme { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius); padding: 4px 10px; cursor: pointer; }
+
+main#layout { display: flex; gap: var(--gap); min-height: 0; }
+main#layout > section { flex: 0 0 260px; min-width: 120px; overflow: auto; }
+#chat { flex: 1 1 auto !important; }
+
+section, aside {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--gap);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap);
+  min-height: 0;
+}
+section h2, aside h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0; }
+.pane-head { display: flex; align-items: center; justify-content: space-between; }
+button.ghost { background: none; border: none; color: var(--muted); cursor: pointer; padding: 0 4px; font: inherit; }
+button.ghost:hover { color: var(--accent); }
+.chan-tools { float: right; visibility: hidden; }
+li:hover .chan-tools, li:focus-within .chan-tools { visibility: visible; }
+ul, ol { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1 1 auto; }
+li { padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+li:hover { background: var(--panel-2); }
+li[aria-selected="true"] { background: var(--panel-2); color: var(--accent); }
+li.talking { color: var(--talk); font-weight: 600; }
+
+#stage { width: 100%; border: 1px solid var(--border); border-radius: 6px; background: #000; }
+
+.splitter { flex: 0 0 6px; cursor: col-resize; background: var(--border); border-radius: 3px; }
+.splitter:hover, .splitter:focus-visible { background: var(--accent); }
+
+form { display: flex; flex-direction: column; gap: 6px; }
+label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
+input, select, button {
+  font: inherit; color: var(--text); background: var(--panel-2);
+  border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px;
+}
+button { background: var(--accent); color: var(--accent-text); border: none; cursor: pointer; }
+#send { flex-direction: row; }
+#send input { flex: 1 1 auto; }
+aside { flex-wrap: wrap; }
+#level { width: 100%; height: 8px; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+dialog {
+  background: var(--panel); color: var(--text); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 12px; width: min(640px, 92vw); max-height: 80vh;
+}
+dialog::backdrop { background: rgb(0 0 0 / 55%); }
+dialog table { width: 100%; border-collapse: collapse; font-size: 13px; }
+dialog th, dialog td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+dialog th { color: var(--muted); font-weight: 500; }
+dialog .mono { font-family: ui-monospace, monospace; color: var(--muted); }
+dialog menu { display: flex; gap: var(--gap); justify-content: flex-end; padding: 0; margin: 8px 0 0; }
+
+@media (max-width: 900px) {
+  main#layout { flex-wrap: wrap; }
+  main#layout > section { flex: 1 1 100% !important; }
+  .splitter { display: none; }
+}

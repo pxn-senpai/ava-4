@@ -1,0 +1,15 @@
+# Build output
+bin/
+
+# Local secrets and runtime state - never commit these
+identity.key
+config.toml
+tsopen-state.json
+*.state.json
+*.lock
+
+# Recordings
+*.wav
+
+# OS / editor noise
+.DS_Store

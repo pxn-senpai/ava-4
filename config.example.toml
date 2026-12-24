@@ -1,0 +1,49 @@
+# tsopen server config. Copy to config.toml and edit.
+# Keys may be written with or without the "server." prefix.
+# Comments must sit on their own line - no trailing "# ..." after a value.
+
+name = "tsopen"
+# WebSocket signalling address
+listen = "0.0.0.0:9987"
+# UDP media address
+media_listen = "0.0.0.0:9988"
+# Server password, "" = open
+password = ""
+# adpcm | pcm16 | opus
+codec = "adpcm"
+# admin | moderator | guest | restricted
+default_role = "guest"
+# Seconds a dropped session stays reclaimable by its owner. 0 = 120 (default),
+# negative = resume off. On resume the client keeps its session and media id,
+# so peers keep the E2E key binding and it keeps its channel seat.
+# resume_ttl = 120
+
+# Where channels and bans survive a restart. Empty = memory only.
+# state_file = "tsopen-state.json"
+
+# Full TLS: terminate WebSocket over TLS here (wss:// on the client).
+# tls_cert = "cert.pem"
+# tls_key = "key.pem"
+
+# Identity fingerprint -> "name:role" or just "role".
+# The fingerprint is printed by the client on first connect.
+# users.abc123... = "alice:admin"
+# users.def456... = "bob:moderator"
+
+# Channels, in order. First one is the default lobby.
+# role = minimum role required to join; max_users = 0 means unlimited.
+
+[[channel]]
+name = "Lobby"
+
+[[channel]]
+name = "General"
+
+[[channel]]
+name = "Private"
+password = "secret"
+
+[[channel]]
+name = "Staff"
+role = "moderator"
+max_users = 10
