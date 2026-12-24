@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -31,6 +32,7 @@ import (
 //	POST /api/channel          <- {"url","action","id","name","order","maxUsers","password"}
 //	POST /api/chat             <- {"url","text","to"}
 //	POST /api/share            <- {"url","on"}      (screen share on/off)
+//	POST /api/mic              <- {"url","pcm"}     (base64 PCM16 from the browser)
 //	POST /api/video            <- {"url","jpeg"}    (base64 JPEG frame out)
 //	GET  /api/video?url=       -> latest received JPEG frame (image/jpeg)
 //	GET  /api/events           (WebSocket: pushes state + chat + speak)
@@ -40,6 +42,9 @@ type WebBridge struct {
 	token string
 	mu    sync.Mutex
 	subs  map[chan []byte]struct{}
+
+	mm   sync.Mutex
+	mics map[string]*micSource
 
 	fm   sync.Mutex
 	last map[string]frameImage // newest inbound screen-share frame per session url
@@ -71,6 +76,7 @@ func (b *WebBridge) Handler() http.Handler {
 	mux.HandleFunc("/api/channel", b.guard(http.MethodPost, b.channel))
 	mux.HandleFunc("/api/chat", b.guard(http.MethodPost, b.chat))
 	mux.HandleFunc("/api/share", b.guard(http.MethodPost, b.share))
+	mux.HandleFunc("/api/mic", b.guard(http.MethodPost, b.mic))
 	mux.HandleFunc("/api/video", b.guard("", b.video))
 	mux.HandleFunc("/api/events", b.guard(http.MethodGet, b.events))
 	mux.Handle("/", uiHandler(b.token))
@@ -156,7 +162,7 @@ func (b *WebBridge) newSession(w http.ResponseWriter, r *http.Request) {
 	s, err := b.mgr.Add(Options{
 		URL: req.URL, Name: req.Name, Password: req.Password,
 		Channel: req.Channel, Codec: req.Codec, Identity: id,
-		Sink: &DiscardSink{}, Log: b.log,
+		Sink: webSink{b: b, url: req.URL}, Log: b.log,
 		VideoSink: func(from uint32, jpeg []byte) {
 			b.fm.Lock()
 			b.last[req.URL] = frameImage{from: from, data: append([]byte(nil), jpeg...)}
@@ -167,6 +173,22 @@ func (b *WebBridge) newSession(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
+	}
+	// One capture loop per session: the browser feeds it through /api/mic.
+	b.mm.Lock()
+	mic, fresh := b.mics[req.URL]
+	if !fresh {
+		mic = newMicSource()
+		b.mics[req.URL] = mic
+	}
+	b.mm.Unlock()
+	if fresh {
+		s.SetSource(mic)
+		go func() {
+			if err := s.StartCapture(context.Background()); err != nil && !errors.Is(err, context.Canceled) {
+				b.log.Warn("capture stopped", "url", req.URL, "err", err)
+			}
+		}()
 	}
 	// Forward chat events from this session to every UI subscriber.
 	go func() {
@@ -368,6 +390,32 @@ func (b *WebBridge) share(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// mic accepts browser microphone audio and hands it to the session's capture
+// loop. Frames are dropped rather than queued when the session falls behind.
+func (b *WebBridge) mic(w http.ResponseWriter, r *http.Request) {
+	req, ok := readJSON[struct {
+		URL string `json:"url"`
+		PCM string `json:"pcm"`
+	}](w, r)
+	if !ok {
+		return
+	}
+	pcm, err := pcmFromBase64(req.PCM)
+	if err != nil {
+		http.Error(w, "invalid pcm", http.StatusBadRequest)
+		return
+	}
+	b.mm.Lock()
+	src := b.mics[req.URL]
+	b.mm.Unlock()
+	if src == nil {
+		http.Error(w, "unknown session", http.StatusNotFound)
+		return
+	}
+	src.Push(pcm)
 	w.WriteHeader(http.StatusNoContent)
 }
 

@@ -62,6 +62,16 @@ over TLS (browsers then need `https://`):
 bin/tsopen-client -ui 127.0.0.1:8765 -ui-cert cert.pem -ui-key key.pem -name alice
 ```
 
+The UI bridge is protected by a random per-process token: it is injected into
+`index.html` only, and every `/api/*` request plus the WebSocket and video
+streams must present it. Origin checks, method checks and
+`Content-Type: application/json` on writes are enforced, so other pages open
+in the same browser cannot drive the local API. Audio in the browser: the
+`Send mic` button streams your microphone to the session, and remote speakers
+are played back through a jitter buffer (PTT gating and Mute apply). Browser
+media APIs require a secure origin - `http://127.0.0.1` counts, but a LAN
+address needs `-ui-cert`/`-ui-key` or a reverse proxy.
+
 Client, headless CLI (send a WAV, record the reply):
 
 ```sh

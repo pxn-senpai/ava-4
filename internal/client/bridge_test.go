@@ -1,6 +1,8 @@
 package client
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -65,5 +67,50 @@ func TestUIHandlerInjectsToken(t *testing.T) {
 	}
 	if strings.Contains(body, "__TSOPEN_TOKEN__") {
 		t.Fatal("placeholder left in served page")
+	}
+}
+
+func TestPCMFromBase64RoundTrip(t *testing.T) {
+	raw := []byte{0x01, 0x00, 0xff, 0xff} // 1, -1 little-endian
+	got, err := pcmFromBase64(base64.StdEncoding.EncodeToString(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != 1 || got[1] != -1 {
+		t.Fatalf("got %v", got)
+	}
+	if _, err := pcmFromBase64("abc"); err == nil {
+		t.Fatal("accepted an odd byte count")
+	}
+	if _, err := pcmFromBase64(""); err == nil {
+		t.Fatal("accepted empty pcm")
+	}
+}
+
+func TestMicSourceDropsWhenFull(t *testing.T) {
+	m := newMicSource()
+	for i := 0; i < cap(m.ch)+5; i++ {
+		m.Push([]int16{1})
+	}
+	if len(m.ch) != cap(m.ch) {
+		t.Fatalf("queue not capped: %d", len(m.ch))
+	}
+}
+
+func TestWebSinkPublishesAudio(t *testing.T) {
+	b := NewWebBridge(nil, nil)
+	ch := make(chan []byte, 4)
+	b.subs[ch] = struct{}{}
+	webSink{b: b, url: "wss://x"}.Play([]int16{1, -1})
+	var msg struct{ Type, URL, PCM string }
+	if err := json.Unmarshal(<-ch, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if msg.Type != "audio" || msg.URL != "wss://x" {
+		t.Fatalf("unexpected message %+v", msg)
+	}
+	pcm, err := pcmFromBase64(msg.PCM)
+	if err != nil || len(pcm) != 2 || pcm[0] != 1 || pcm[1] != -1 {
+		t.Fatalf("pcm round trip failed: %v %v", pcm, err)
 	}
 }

@@ -94,6 +94,7 @@ $("send").addEventListener("submit", async (e) => {
 });
 
 // ---- push-to-talk --------------------------------------------------------
+let pttHeld = false; // true while the PTT key is down; gates mic upload
 function setPTT(on) {
   if (!state.current || state.muted) return;
   api("/api/speak", { url: state.current, on }).catch(() => {});
@@ -107,10 +108,10 @@ window.addEventListener("keydown", (e) => {
   if (e.repeat || e.code !== hotkeyCode()) return;
   const t = e.target;
   if (t instanceof HTMLInputElement || t instanceof HTMLSelectElement) return;
-  if (state.ptt) { setPTT(true); e.preventDefault(); }
+  if (state.ptt) { pttHeld = true; setPTT(true); e.preventDefault(); }
 });
 window.addEventListener("keyup", (e) => {
-  if (state.ptt && e.code === hotkeyCode()) setPTT(false);
+  if (state.ptt && e.code === hotkeyCode()) { pttHeld = false; setPTT(false); }
 });
 
 $("ptt").addEventListener("change", (e) => { state.ptt = e.target.checked; });
@@ -146,6 +147,86 @@ $("mic-test").addEventListener("click", async () => {
     });
   } catch (err) { $("status").textContent = "mic: " + err.message; }
 });
+
+// ---- live microphone -----------------------------------------------------
+// Streams PCM16 to the session while enabled; remote audio arrives over the
+// events socket and is scheduled through an AudioContext.
+let micLive = null; // { stream, ctx, proc }
+$("mic-live").addEventListener("click", async () => {
+  const btn = $("mic-live");
+  if (micLive) {
+    micLive.proc.disconnect();
+    micLive.stream.getTracks().forEach((t) => t.stop());
+    micLive.ctx.close();
+    micLive = null;
+    btn.setAttribute("aria-pressed", "false");
+    btn.textContent = "Send mic";
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const ctx = new AudioContext();
+    const proc = ctx.createScriptProcessor(2048, 1, 1);
+    proc.onaudioprocess = (e) => {
+      if (!state.current || state.muted || (state.ptt && !pttHeld)) return;
+      sendMic(e.inputBuffer.getChannelData(0), ctx.sampleRate);
+    };
+    ctx.createMediaStreamSource(stream).connect(proc);
+    proc.connect(ctx.destination); // keeps the processor alive; outputs silence
+    micLive = { stream, ctx, proc };
+    btn.setAttribute("aria-pressed", "true");
+    btn.textContent = "Stop mic";
+  } catch (err) { $("status").textContent = "mic: " + err.message; }
+});
+
+function sendMic(f32, rate) {
+  let s = f32;
+  if (rate !== 48000) { // linear resample to the wire rate
+    const ratio = rate / 48000, n = Math.floor(f32.length / ratio);
+    s = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = i * ratio, j = Math.floor(x), t = x - j;
+      s[i] = f32[j] * (1 - t) + (f32[j + 1] ?? f32[j]) * t;
+    }
+  }
+  const bytes = new Uint8Array(s.length * 2);
+  for (let i = 0; i < s.length; i++) {
+    const v = Math.max(-1, Math.min(1, s[i]));
+    const q = v < 0 ? v * 0x8000 : v * 0x7fff;
+    bytes[2 * i] = q & 0xff;
+    bytes[2 * i + 1] = (q >> 8) & 0xff;
+  }
+  let bin = "";
+  for (const byte of bytes) bin += String.fromCharCode(byte);
+  api("/api/mic", { url: state.current, pcm: btoa(bin) }).catch(() => {});
+}
+
+// ---- playback of remote audio -------------------------------------------
+let playCtx = null, playAt = 0;
+function playPCM(b64) {
+  try {
+    if (!playCtx) {
+      try { playCtx = new AudioContext({ sampleRate: 48000 }); }
+      catch { playCtx = new AudioContext(); }
+    }
+    if (playCtx.state === "suspended") playCtx.resume();
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const i16 = new Int16Array(bytes.buffer);
+    const buf = playCtx.createBuffer(1, i16.length, 48000);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < i16.length; i++) ch[i] = i16[i] / 32768;
+    const src = playCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(playCtx.destination);
+    const now = playCtx.currentTime;
+    // Jitter buffer: stay 50 ms ahead, resync if lag grows past 500 ms.
+    if (playAt < now + 0.05 || playAt > now + 0.5) playAt = now + 0.05;
+    src.start(playAt);
+    playAt += buf.duration;
+  } catch (err) { $("status").textContent = "audio: " + err.message; }
+}
 
 // ---- screen share --------------------------------------------------------
 // Capture the display, draw to a canvas, POST JPEG frames. The session drops
@@ -397,6 +478,9 @@ function connectEvents() {
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "state") { state.sessions = msg.sessions; render(); }
+    else if (msg.type === "audio") {
+      if (msg.url === state.current) playPCM(msg.pcm);
+    }
     else if (msg.type === "chat") {
       const li = document.createElement("li");
       li.textContent = `${msg.from}: ${msg.text}`;
