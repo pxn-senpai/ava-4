@@ -59,9 +59,14 @@ $("theme").addEventListener("click", () =>
   applyTheme(document.body.dataset.theme === "dark" ? "light" : "dark"));
 
 // ---- backend API ---------------------------------------------------------
+// Per-process token injected by the Go bridge; every API call must present it.
+const API_TOKEN = document.querySelector('meta[name="tsopen-token"]')?.content || "";
+
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    method: "POST",
+    headers: { "content-type": "application/json", "X-TSOPEN-Token": API_TOKEN },
+    body: JSON.stringify(body),
   });
   if (!r.ok) throw new Error((await r.text()).trim() || r.statusText);
   return r.status === 204 ? null : r.json();
@@ -388,7 +393,7 @@ function render() {
 // ---- live events ---------------------------------------------------------
 function connectEvents() {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(`${proto}//${location.host}/api/events`);
+  const ws = new WebSocket(`${proto}//${location.host}/api/events?token=${encodeURIComponent(API_TOKEN)}`);
   ws.onmessage = (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === "state") { state.sessions = msg.sessions; render(); }
@@ -402,7 +407,7 @@ function connectEvents() {
       // Only one share is visible at a time - the selected session's.
       if (msg.url !== state.current) return;
       const img = $("stage");
-      img.src = `/api/video?url=${encodeURIComponent(msg.url)}&t=${Date.now()}`;
+      img.src = `/api/video?url=${encodeURIComponent(msg.url)}&t=${Date.now()}&token=${encodeURIComponent(API_TOKEN)}`;
       img.dataset.url = msg.url;
       img.hidden = false;
       img.alt = `screen share from ${msg.from}`;

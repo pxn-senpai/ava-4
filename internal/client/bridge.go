@@ -2,7 +2,10 @@ package client
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -32,10 +35,11 @@ import (
 //	GET  /api/video?url=       -> latest received JPEG frame (image/jpeg)
 //	GET  /api/events           (WebSocket: pushes state + chat + speak)
 type WebBridge struct {
-	mgr  *Manager
-	log  *slog.Logger
-	mu   sync.Mutex
-	subs map[chan []byte]struct{}
+	mgr   *Manager
+	log   *slog.Logger
+	token string
+	mu    sync.Mutex
+	subs  map[chan []byte]struct{}
 
 	fm   sync.Mutex
 	last map[string]frameImage // newest inbound screen-share frame per session url
@@ -47,26 +51,53 @@ type frameImage struct {
 }
 
 func NewWebBridge(mgr *Manager, log *slog.Logger) *WebBridge {
-	return &WebBridge{mgr: mgr, log: log, subs: map[chan []byte]struct{}{}, last: map[string]frameImage{}}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		panic("client: cannot generate UI token: " + err.Error())
+	}
+	return &WebBridge{mgr: mgr, log: log, token: hex.EncodeToString(raw), subs: map[chan []byte]struct{}{}, last: map[string]frameImage{}}
 }
 
 func (b *WebBridge) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/state", b.state)
-	mux.HandleFunc("/api/session", b.newSession)
-	mux.HandleFunc("/api/speak", b.speak)
-	mux.HandleFunc("/api/mute", b.mute)
-	mux.HandleFunc("/api/mod", b.mod)
-	mux.HandleFunc("/api/roles", b.roles)
-	mux.HandleFunc("/api/grant", b.grant)
-	mux.HandleFunc("/api/join", b.join)
-	mux.HandleFunc("/api/channel", b.channel)
-	mux.HandleFunc("/api/chat", b.chat)
-	mux.HandleFunc("/api/share", b.share)
-	mux.HandleFunc("/api/video", b.video)
-	mux.HandleFunc("/api/events", b.events)
-	mux.Handle("/", uiHandler())
+	mux.HandleFunc("/api/state", b.guard(http.MethodGet, b.state))
+	mux.HandleFunc("/api/session", b.guard(http.MethodPost, b.newSession))
+	mux.HandleFunc("/api/speak", b.guard(http.MethodPost, b.speak))
+	mux.HandleFunc("/api/mute", b.guard(http.MethodPost, b.mute))
+	mux.HandleFunc("/api/mod", b.guard(http.MethodPost, b.mod))
+	mux.HandleFunc("/api/roles", b.guard(http.MethodGet, b.roles))
+	mux.HandleFunc("/api/grant", b.guard(http.MethodPost, b.grant))
+	mux.HandleFunc("/api/join", b.guard(http.MethodPost, b.join))
+	mux.HandleFunc("/api/channel", b.guard(http.MethodPost, b.channel))
+	mux.HandleFunc("/api/chat", b.guard(http.MethodPost, b.chat))
+	mux.HandleFunc("/api/share", b.guard(http.MethodPost, b.share))
+	mux.HandleFunc("/api/video", b.guard("", b.video))
+	mux.HandleFunc("/api/events", b.guard(http.MethodGet, b.events))
+	mux.Handle("/", uiHandler(b.token))
 	return mux
+}
+
+// guard rejects requests that do not carry the per-process UI token, and
+// enforces the HTTP method when one is given. The token is handed to the UI in
+// index.html only, so other origins cannot read it (same-origin policy) and
+// cross-site requests cannot guess it.
+func (b *WebBridge) guard(method string, h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if method != "" && r.Method != method {
+			w.Header().Set("Allow", method)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		tok := r.Header.Get("X-TSOPEN-Token")
+		if tok == "" {
+			tok = r.URL.Query().Get("token")
+		}
+		if subtle.ConstantTimeCompare([]byte(tok), []byte(b.token)) != 1 {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		h(w, r)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -76,8 +107,12 @@ func writeJSON(w http.ResponseWriter, v any) {
 
 func readJSON[T any](w http.ResponseWriter, r *http.Request) (T, bool) {
 	var v T
+	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
+		return v, false
+	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&v); err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		http.Error(w, "invalid JSON body", http.StatusBadRequest)
 		return v, false
 	}
 	return v, true

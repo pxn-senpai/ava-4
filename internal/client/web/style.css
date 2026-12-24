@@ -104,7 +104,16 @@ dialog .mono { font-family: ui-monospace, monospace; color: var(--muted); }
 dialog menu { display: flex; gap: var(--gap); justify-content: flex-end; padding: 0; margin: 8px 0 0; }
 
 @media (max-width: 900px) {
-  main#layout { flex-wrap: wrap; }
-  main#layout > section { flex: 1 1 100% !important; }
+  /* Stack vertically on natural page height. A fixed 1fr grid row made the
+     wrapped sections collapse to zero height whenever the audio panel grew. */
+  html, body { height: auto; }
+  body { grid-template-rows: auto auto auto; min-height: 100dvh; }
+  main#layout { flex-direction: column; overflow: visible; }
+  main#layout > section { flex: 0 0 auto !important; max-height: 45vh; min-height: 140px; }
+  #chat { min-height: 45vh; max-height: none; }
   .splitter { display: none; }
+}
+/* Touch screens have no hover: keep per-item controls reachable. */
+@media (hover: none) {
+  .chan-tools { visibility: visible; }
 }
