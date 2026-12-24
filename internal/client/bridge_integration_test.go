@@ -241,3 +241,39 @@ func TestBridgeChatCarriesText(t *testing.T) {
 		t.Fatalf("text = %v", msg["text"])
 	}
 }
+
+// TestScreenShareBetweenBridges drives the whole screen-share path: one client
+// turns sharing on and pushes a JPEG frame through the bridge, and a second
+// client on the same server receives it and can fetch it back.
+func TestScreenShareBetweenBridges(t *testing.T) {
+	ws := startVoiceServer(t)
+	alice := newTestBridge(t)
+	connect(t, alice, ws, "alice")
+	bob := newTestBridge(t)
+	ch := subscribe(bob)
+	connect(t, bob, ws, "bob")
+
+	if rec := do(t, alice, http.MethodPost, "/api/share", map[string]any{"url": ws, "on": true}); rec.Code != http.StatusNoContent {
+		t.Fatalf("share on: %d %s", rec.Code, rec.Body)
+	}
+	frame := []byte{0xff, 0xd8, 0xff, 0xe0, 'J', 'F', 'I', 'F', 0xff, 0xd9}
+	if rec := do(t, alice, http.MethodPost, "/api/video", map[string]any{"url": ws, "jpeg": frame}); rec.Code != http.StatusNoContent {
+		t.Fatalf("send frame: %d %s", rec.Code, rec.Body)
+	}
+
+	msg := waitEvent(t, ch, "video")
+	if msg["url"] != ws {
+		t.Fatalf("video event url = %v, want %s", msg["url"], ws)
+	}
+	rec := do(t, bob, http.MethodGet, "/api/video?url="+ws, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get frame: %d %s", rec.Code, rec.Body)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), frame) {
+		t.Fatalf("frame = %x, want %x", rec.Body.Bytes(), frame)
+	}
+
+	if rec := do(t, alice, http.MethodPost, "/api/share", map[string]any{"url": ws, "on": false}); rec.Code != http.StatusNoContent {
+		t.Fatalf("share off: %d %s", rec.Code, rec.Body)
+	}
+}
